@@ -4,9 +4,13 @@ import os
 import threading
 import time
 import uuid
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
-from seating.generator import build_hero_late_rsvp, generate_wedding
+from seating.generator import (
+    build_custom_wedding,
+    build_hero_late_rsvp,
+    generate_wedding,
+)
 from seating.venue import group_units
 from store import SeatingStore
 from workflow import run_local_workflow
@@ -27,6 +31,38 @@ def _parse_body(event: Dict[str, Any]) -> Dict[str, Any]:
     if not raw:
         return {}
     return json.loads(raw) if isinstance(raw, str) else raw
+
+
+def _opt_int(val: Any, default: Optional[int] = None) -> Optional[int]:
+    if val is None or val == "":
+        return default
+    return int(val)
+
+
+def _create_wedding_from_body(body: Dict[str, Any]) -> Dict[str, Any]:
+    """Route POST /session payload to either a custom guest list or dynamic generator."""
+    raw_groups = body.get("groups")
+    if isinstance(raw_groups, list) and len(raw_groups) > 0:
+        return build_custom_wedding(
+            raw_groups=raw_groups,
+            raw_rivals=body.get("rivals"),
+            raw_affinities=body.get("affinities"),
+            seats_per_table=_opt_int(body.get("seats_per_table"), 10) or 10,
+            draught_rows=_opt_int(body.get("draught_rows"), None),
+        )
+
+    elder_ratio_raw = body.get("elder_ratio")
+    elder_ratio = float(elder_ratio_raw) if elder_ratio_raw not in (None, "") else 0.35
+
+    return generate_wedding(
+        seed=_opt_int(body.get("seed"), 42) or 42,
+        target_guests=_opt_int(body.get("target_guests"), 400) or 400,
+        seats_per_table=_opt_int(body.get("seats_per_table"), 10) or 10,
+        draught_rows=_opt_int(body.get("draught_rows"), None),
+        rival_pairs=_opt_int(body.get("rival_pairs"), None),
+        wheelchair_users=_opt_int(body.get("wheelchair_users"), None),
+        elder_ratio=elder_ratio,
+    )
 
 
 def _start_workflow(payload: Dict[str, Any]) -> str:
@@ -59,9 +95,12 @@ def lambda_handler(event: Dict[str, Any], context: Any = None) -> Dict[str, Any]
 
     if route == "POST /session":
         body = _parse_body(event)
-        seed = int(body.get("seed", 42))
+        try:
+            wedding = _create_wedding_from_body(body)
+        except (ValueError, TypeError) as exc:
+            return _resp(400, {"error": str(exc)})
+
         wedding_id = f"w-{uuid.uuid4().hex[:10]}"
-        wedding = generate_wedding(seed=seed)
         now = int(time.time())
 
         store.put_item({
@@ -140,13 +179,12 @@ def lambda_handler(event: Dict[str, Any], context: Any = None) -> Dict[str, Any]
         wedding = copy.deepcopy(data_item["wedding"])
         rsvp_count = int(data_item.get("rsvp_count", 0))
 
-        if rsvp_count == 0:
-            # First click is always the calibrated Hero Late-RSVP scenario
+        if rsvp_count == 0 and not body.get("label"):
+            # First click with no custom label runs the calibrated Hero Late-RSVP scenario
             rsvp = build_hero_late_rsvp(wedding)
             new_group = rsvp["new_group"]
             new_rivals = rsvp["new_rivals"]
         else:
-            # Additional clicks add another realistic late family
             new_gid = f"G{len(wedding['groups']) + 1:03d}"
             size = int(body.get("size", 4))
             has_elder = bool(body.get("has_elder", True))
@@ -168,6 +206,15 @@ def lambda_handler(event: Dict[str, Any], context: Any = None) -> Dict[str, Any]
         wedding["rivals"].extend(new_rivals)
         wedding["stats"]["total_guests"] += new_group["size"]
         wedding["stats"]["total_groups"] = len(wedding["groups"])
+        wedding["stats"]["rival_pairs"] = len(wedding["rivals"])
+        if new_group["has_elder"]:
+            wedding["stats"]["elder_group_people"] = (
+                wedding["stats"].get("elder_group_people", 0) + new_group["size"]
+            )
+        if new_group["wheelchair_count"] > 0:
+            wedding["stats"]["wheelchair_users"] = (
+                wedding["stats"].get("wheelchair_users", 0) + new_group["wheelchair_count"]
+            )
 
         recent_ids = list(data_item.get("recent_group_ids", []))
         recent_ids.append(new_group["group_id"])

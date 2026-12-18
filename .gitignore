@@ -1,0 +1,8 @@
+﻿__pycache__/
+*.pyc
+.venv/
+.aws-sam/
+node_modules/
+dist/
+.env
+.local_dynamodb.json

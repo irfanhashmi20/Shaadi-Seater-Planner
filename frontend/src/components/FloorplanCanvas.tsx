@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   Accessibility,
@@ -226,6 +226,7 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
     panY: number;
   } | null>(null);
   const paneRef = useRef<HTMLDivElement | null>(null);
+  const viewportRef = useRef<HTMLDivElement | null>(null);
 
   const [hoverInfo, setHoverInfo] = useState<{
     table: TableInfo;
@@ -279,13 +280,21 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
     return set;
   }, [session]);
 
-  const handleWheel = useCallback((e: React.WheelEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    setSmoothTransform(false);
-    const delta = e.deltaY < 0 ? 0.1 : -0.1;
-    setZoom((z) =>
-      Math.min(2.0, Math.max(0.75, Number((z + delta).toFixed(2))))
-    );
+  useEffect(() => {
+    const el = viewportRef.current;
+    if (!el) return;
+
+    const handleNativeWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      setSmoothTransform(false);
+      const delta = e.deltaY < 0 ? 0.1 : -0.1;
+      setZoom((z) =>
+        Math.min(2.0, Math.max(0.75, Number((z + delta).toFixed(2))))
+      );
+    };
+
+    el.addEventListener("wheel", handleNativeWheel, { passive: false });
+    return () => el.removeEventListener("wheel", handleNativeWheel);
   }, []);
 
   const handleMouseDown = useCallback(
@@ -341,8 +350,8 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
       const rawY = e.clientY - rect.top - 14;
       setHoverInfo({
         table,
-        x: Math.min(Math.max(14, rawX), rect.width - 240),
-        y: Math.min(Math.max(66, rawY), rect.height - 165),
+        x: Math.min(Math.max(14, rawX), Math.max(14, rect.width - 240)),
+        y: Math.min(Math.max(66, rawY), Math.max(66, rect.height - 165)),
       });
     },
     [dragging]
@@ -438,8 +447,9 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
 
       {/* Pannable & Zoomable Auto-Scaling Blueprint Viewport */}
       <div
+        ref={viewportRef}
         className={`canvas-viewport ${dragging ? "dragging" : ""}`}
-        onWheel={handleWheel}
+        style={{ touchAction: "none" }}
         onMouseDown={handleMouseDown}
         onMouseMove={handleMouseMove}
         onMouseUp={stopDragging}
@@ -1385,9 +1395,18 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
       <AnimatePresence>
         {hoverInfo && (
           <motion.div
-            key={hoverInfo.table.table_id}
+            key="table-hover-tip"
             className="hover-tip"
-            style={{ left: `${hoverInfo.x}px`, top: `${hoverInfo.y}px` }}
+            style={{
+              left: `${hoverInfo.x}px`,
+              top: `${hoverInfo.y}px`,
+              zIndex: 60,
+              pointerEvents: "none",
+              backgroundColor: "#141413",
+              color: "#ffffff",
+              boxShadow: "0 10px 28px rgba(20, 20, 19, 0.24)",
+              border: "1px solid rgba(255, 255, 255, 0.12)",
+            }}
             initial={{ opacity: 0, scale: 0.94, y: 4 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.96 }}

@@ -1,0 +1,230 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  Shaadi Seating Solver - Serverless OR-Tools CP-SAT banquet optimizer with
+  parallel AWS Step Functions orchestration and DynamoDB single-table versioning.
+
+Parameters:
+  AllowedOrigin:
+    Type: String
+    Default: "*"
+    Description: Allowed CORS origin for the frontend (set to Amplify URL in production)
+
+Globals:
+  Function:
+    Timeout: 30
+    MemorySize: 512
+    Architectures:
+      - x86_64
+    Environment:
+      Variables:
+        LOCAL_MODE: "0"
+        TABLE_NAME: !Ref SeatingTable
+        DYNAMODB_TABLE: !Ref SeatingTable
+
+Resources:
+  # ---------------------------------------------------------------------------
+  # DynamoDB Single-Table Store (PK / SK)
+  # ---------------------------------------------------------------------------
+  SeatingTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+
+  # ---------------------------------------------------------------------------
+  # HTTP API Gateway (v2) with CORS
+  # ---------------------------------------------------------------------------
+  SeatingHttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      CorsConfiguration:
+        AllowOrigins:
+          - !Ref AllowedOrigin
+        AllowHeaders:
+          - Content-Type
+          - Authorization
+        AllowMethods:
+          - GET
+          - POST
+          - OPTIONS
+
+  # ---------------------------------------------------------------------------
+  # Step Functions Worker Lambdas (Shared Container Image, Command Overrides)
+  # ---------------------------------------------------------------------------
+  ValidateFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      PackageType: Image
+      ImageConfig:
+        Command:
+          - handler.validate_handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref SeatingTable
+    Metadata:
+      Dockerfile: Dockerfile
+      DockerContext: .
+      DockerTag: shaadi-lambda-v1
+
+  SolveBranchFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      PackageType: Image
+      MemorySize: 3008
+      Timeout: 60
+      ImageConfig:
+        Command:
+          - handler.solve_branch_handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref SeatingTable
+    Metadata:
+      Dockerfile: Dockerfile
+      DockerContext: .
+      DockerTag: shaadi-lambda-v1
+
+  AggregateFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      PackageType: Image
+      ImageConfig:
+        Command:
+          - handler.aggregate_handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref SeatingTable
+    Metadata:
+      Dockerfile: Dockerfile
+      DockerContext: .
+      DockerTag: shaadi-lambda-v1
+
+  FailFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      PackageType: Image
+      ImageConfig:
+        Command:
+          - handler.fail_handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref SeatingTable
+    Metadata:
+      Dockerfile: Dockerfile
+      DockerContext: .
+      DockerTag: shaadi-lambda-v1
+
+  # ---------------------------------------------------------------------------
+  # AWS Step Functions Standard State Machine (Parallel 3-Branch DAG)
+  # ---------------------------------------------------------------------------
+  SeatingStateMachine:
+    Type: AWS::Serverless::StateMachine
+    Properties:
+      Type: STANDARD
+      DefinitionUri: statemachine/seating_workflow.asl.json
+      DefinitionSubstitutions:
+        ValidateFunctionArn: !GetAtt ValidateFunction.Arn
+        SolveBranchFunctionArn: !GetAtt SolveBranchFunction.Arn
+        AggregateFunctionArn: !GetAtt AggregateFunction.Arn
+        FailFunctionArn: !GetAtt FailFunction.Arn
+      Policies:
+        - LambdaInvokePolicy:
+            FunctionName: !Ref ValidateFunction
+        - LambdaInvokePolicy:
+            FunctionName: !Ref SolveBranchFunction
+        - LambdaInvokePolicy:
+            FunctionName: !Ref AggregateFunction
+        - LambdaInvokePolicy:
+            FunctionName: !Ref FailFunction
+
+  # ---------------------------------------------------------------------------
+  # HTTP API Lambda (Routes all 8 endpoints + Starts Step Functions)
+  # ---------------------------------------------------------------------------
+  ApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      PackageType: Image
+      ImageConfig:
+        Command:
+          - app.lambda_handler
+      Environment:
+        Variables:
+          STATE_MACHINE_ARN: !Ref SeatingStateMachine
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref SeatingTable
+        - StepFunctionsExecutionPolicy:
+            StateMachineName: !GetAtt SeatingStateMachine.Name
+      Events:
+        GetHealth:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref SeatingHttpApi
+            Path: /health
+            Method: GET
+        CreateSession:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref SeatingHttpApi
+            Path: /session
+            Method: POST
+        StartSolve:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref SeatingHttpApi
+            Path: /solve
+            Method: POST
+        SimulateRsvp:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref SeatingHttpApi
+            Path: /rsvp
+            Method: POST
+        GetJobStatus:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref SeatingHttpApi
+            Path: /status/{weddingId}/{jobId}
+            Method: GET
+        GetPlan:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref SeatingHttpApi
+            Path: /plan/{weddingId}
+            Method: GET
+        CommitPlan:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref SeatingHttpApi
+            Path: /commit
+            Method: POST
+        UpdateLocks:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref SeatingHttpApi
+            Path: /locks
+            Method: POST
+    Metadata:
+      Dockerfile: Dockerfile
+      DockerContext: .
+      DockerTag: shaadi-lambda-v1
+
+Outputs:
+  ApiUrl:
+    Description: Base HTTP API URL (set as VITE_API_URL in frontend/.env.production or AWS Amplify)
+    Value: !Sub "https://${SeatingHttpApi}.execute-api.${AWS::Region}.amazonaws.com"
+  StateMachineArn:
+    Description: AWS Step Functions State Machine ARN
+    Value: !Ref SeatingStateMachine
+  DynamoTableName:
+    Description: DynamoDB Single-Table Name
+    Value: !Ref SeatingTable

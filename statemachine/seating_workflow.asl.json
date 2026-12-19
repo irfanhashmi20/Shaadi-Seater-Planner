@@ -1,0 +1,317 @@
+{
+  "Comment": "Shaadi Seating Solver: Parallel 3-branch OR-Tools CP-SAT workflow for INITIAL (A/B/C) and minimal-churn REPAIR (P0/P10/P20) with idempotent DynamoDB commit.",
+  "StartAt": "ValidateInput",
+  "States": {
+    "ValidateInput": {
+      "Type": "Task",
+      "Resource": "${ValidateFunctionArn}",
+      "TimeoutSeconds": 15,
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 2,
+          "BackoffRate": 2.0
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "ResultPath": "$.error_info",
+          "Next": "MarkJobFailed"
+        }
+      ],
+      "Next": "RouteMode"
+    },
+
+    "RouteMode": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.mode",
+          "StringEquals": "INITIAL",
+          "Next": "SolveInitialParallel"
+        },
+        {
+          "Variable": "$.mode",
+          "StringEquals": "REPAIR",
+          "Next": "SolveRepairParallel"
+        }
+      ],
+      "Default": "MarkJobFailed"
+    },
+
+    "SolveInitialParallel": {
+      "Type": "Parallel",
+      "Branches": [
+        {
+          "StartAt": "SolveProfileA",
+          "States": {
+            "SolveProfileA": {
+              "Type": "Task",
+              "Resource": "${SolveBranchFunctionArn}",
+              "TimeoutSeconds": 45,
+              "Parameters": {
+                "wedding_id.$": "$.wedding_id",
+                "job_id.$": "$.job_id",
+                "mode.$": "$.mode",
+                "prev_version.$": "$.prev_version",
+                "target_version.$": "$.target_version",
+                "locked_tables.$": "$.locked_tables",
+                "profile": "A"
+              },
+              "Retry": [
+                {
+                  "ErrorEquals": [
+                    "Lambda.ServiceException",
+                    "Lambda.AWSLambdaException",
+                    "Lambda.SdkClientException",
+                    "Lambda.TooManyRequestsException"
+                  ],
+                  "IntervalSeconds": 2,
+                  "MaxAttempts": 2,
+                  "BackoffRate": 2.0
+                }
+              ],
+              "End": true
+            }
+          }
+        },
+        {
+          "StartAt": "SolveProfileB",
+          "States": {
+            "SolveProfileB": {
+              "Type": "Task",
+              "Resource": "${SolveBranchFunctionArn}",
+              "TimeoutSeconds": 45,
+              "Parameters": {
+                "wedding_id.$": "$.wedding_id",
+                "job_id.$": "$.job_id",
+                "mode.$": "$.mode",
+                "prev_version.$": "$.prev_version",
+                "target_version.$": "$.target_version",
+                "locked_tables.$": "$.locked_tables",
+                "profile": "B"
+              },
+              "Retry": [
+                {
+                  "ErrorEquals": [
+                    "Lambda.ServiceException",
+                    "Lambda.AWSLambdaException",
+                    "Lambda.SdkClientException",
+                    "Lambda.TooManyRequestsException"
+                  ],
+                  "IntervalSeconds": 2,
+                  "MaxAttempts": 2,
+                  "BackoffRate": 2.0
+                }
+              ],
+              "End": true
+            }
+          }
+        },
+        {
+          "StartAt": "SolveProfileC",
+          "States": {
+            "SolveProfileC": {
+              "Type": "Task",
+              "Resource": "${SolveBranchFunctionArn}",
+              "TimeoutSeconds": 45,
+              "Parameters": {
+                "wedding_id.$": "$.wedding_id",
+                "job_id.$": "$.job_id",
+                "mode.$": "$.mode",
+                "prev_version.$": "$.prev_version",
+                "target_version.$": "$.target_version",
+                "locked_tables.$": "$.locked_tables",
+                "profile": "C"
+              },
+              "Retry": [
+                {
+                  "ErrorEquals": [
+                    "Lambda.ServiceException",
+                    "Lambda.AWSLambdaException",
+                    "Lambda.SdkClientException",
+                    "Lambda.TooManyRequestsException"
+                  ],
+                  "IntervalSeconds": 2,
+                  "MaxAttempts": 2,
+                  "BackoffRate": 2.0
+                }
+              ],
+              "End": true
+            }
+          }
+        }
+      ],
+      "ResultPath": "$.branch_results",
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "ResultPath": "$.error_info",
+          "Next": "MarkJobFailed"
+        }
+      ],
+      "Next": "AggregateAndCommit"
+    },
+
+    "SolveRepairParallel": {
+      "Type": "Parallel",
+      "Branches": [
+        {
+          "StartAt": "SolveTierP0",
+          "States": {
+            "SolveTierP0": {
+              "Type": "Task",
+              "Resource": "${SolveBranchFunctionArn}",
+              "TimeoutSeconds": 45,
+              "Parameters": {
+                "wedding_id.$": "$.wedding_id",
+                "job_id.$": "$.job_id",
+                "mode.$": "$.mode",
+                "prev_version.$": "$.prev_version",
+                "target_version.$": "$.target_version",
+                "locked_tables.$": "$.locked_tables",
+                "profile": "P0"
+              },
+              "Retry": [
+                {
+                  "ErrorEquals": [
+                    "Lambda.ServiceException",
+                    "Lambda.AWSLambdaException",
+                    "Lambda.SdkClientException",
+                    "Lambda.TooManyRequestsException"
+                  ],
+                  "IntervalSeconds": 2,
+                  "MaxAttempts": 2,
+                  "BackoffRate": 2.0
+                }
+              ],
+              "End": true
+            }
+          }
+        },
+        {
+          "StartAt": "SolveTierP10",
+          "States": {
+            "SolveTierP10": {
+              "Type": "Task",
+              "Resource": "${SolveBranchFunctionArn}",
+              "TimeoutSeconds": 45,
+              "Parameters": {
+                "wedding_id.$": "$.wedding_id",
+                "job_id.$": "$.job_id",
+                "mode.$": "$.mode",
+                "prev_version.$": "$.prev_version",
+                "target_version.$": "$.target_version",
+                "locked_tables.$": "$.locked_tables",
+                "profile": "P10"
+              },
+              "Retry": [
+                {
+                  "ErrorEquals": [
+                    "Lambda.ServiceException",
+                    "Lambda.AWSLambdaException",
+                    "Lambda.SdkClientException",
+                    "Lambda.TooManyRequestsException"
+                  ],
+                  "IntervalSeconds": 2,
+                  "MaxAttempts": 2,
+                  "BackoffRate": 2.0
+                }
+              ],
+              "End": true
+            }
+          }
+        },
+        {
+          "StartAt": "SolveTierP20",
+          "States": {
+            "SolveTierP20": {
+              "Type": "Task",
+              "Resource": "${SolveBranchFunctionArn}",
+              "TimeoutSeconds": 45,
+              "Parameters": {
+                "wedding_id.$": "$.wedding_id",
+                "job_id.$": "$.job_id",
+                "mode.$": "$.mode",
+                "prev_version.$": "$.prev_version",
+                "target_version.$": "$.target_version",
+                "locked_tables.$": "$.locked_tables",
+                "profile": "P20"
+              },
+              "Retry": [
+                {
+                  "ErrorEquals": [
+                    "Lambda.ServiceException",
+                    "Lambda.AWSLambdaException",
+                    "Lambda.SdkClientException",
+                    "Lambda.TooManyRequestsException"
+                  ],
+                  "IntervalSeconds": 2,
+                  "MaxAttempts": 2,
+                  "BackoffRate": 2.0
+                }
+              ],
+              "End": true
+            }
+          }
+        }
+      ],
+      "ResultPath": "$.branch_results",
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "ResultPath": "$.error_info",
+          "Next": "MarkJobFailed"
+        }
+      ],
+      "Next": "AggregateAndCommit"
+    },
+
+    "AggregateAndCommit": {
+      "Type": "Task",
+      "Resource": "${AggregateFunctionArn}",
+      "TimeoutSeconds": 20,
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 2,
+          "BackoffRate": 2.0
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "ResultPath": "$.error_info",
+          "Next": "MarkJobFailed"
+        }
+      ],
+      "End": true
+    },
+
+    "MarkJobFailed": {
+      "Type": "Task",
+      "Resource": "${FailFunctionArn}",
+      "TimeoutSeconds": 15,
+      "Next": "WorkflowFailed"
+    },
+
+    "WorkflowFailed": {
+      "Type": "Fail",
+      "Error": "SeatingWorkflowError",
+      "Cause": "Workflow execution failed and error details were written to DynamoDB."
+    }
+  }
+}

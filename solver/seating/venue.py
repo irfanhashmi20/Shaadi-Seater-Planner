@@ -1,5 +1,5 @@
 import math
-from typing import Dict, List, Set
+from typing import Dict, List, Set, Tuple
 
 TABLE_CAPACITY_SEATS = 10
 TABLE_CAPACITY_UNITS = TABLE_CAPACITY_SEATS * 2  # 20 units (standard=2, wheelchair=3)
@@ -37,9 +37,22 @@ def build_venue() -> List[Dict]:
     return tables
 
 
+def _table_coords(t: Dict) -> Tuple[float, float]:
+    """Return (x, y) coordinates, falling back to grid row/col for dynamic venues."""
+    x = t.get("x")
+    y = t.get("y")
+    if x is None:
+        x = 100 + int(t.get("col", 0)) * 100
+    if y is None:
+        y = 120 + int(t.get("row", 0)) * 100
+    return float(x), float(y)
+
+
 def are_adjacent(t1: Dict, t2: Dict) -> bool:
     """Single source of truth for spatial adjacency (symmetric, includes t1 == t2)."""
-    return math.hypot(t1["x"] - t2["x"], t1["y"] - t2["y"]) <= ADJACENCY_RADIUS
+    x1, y1 = _table_coords(t1)
+    x2, y2 = _table_coords(t2)
+    return math.hypot(x1 - x2, y1 - y2) <= ADJACENCY_RADIUS
 
 
 def build_adjacency_map(tables: List[Dict]) -> Dict[str, Set[str]]:

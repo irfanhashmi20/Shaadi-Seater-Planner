@@ -85,37 +85,38 @@ function computeHallLayout(tables: TableInfo[]): HallLayout {
   const warmSeats = warmTables.reduce((s, t) => s + t.capacity_seats, 0);
   const draughtSeats = draughtTables.reduce((s, t) => s + t.capacity_seats, 0);
 
-  const colSpacing = 108;
-  const aisleGap = cols >= 2 ? 48 : 0;
-  const baseMarginX = 96;
+  // Tighter margins so tables fill the viewport larger & crisper
+  const colSpacing = 98;
+  const aisleGap = cols >= 2 ? 40 : 0;
+  const baseMarginX = 66;
   const rawWidth = baseMarginX * 2 + Math.max(0, cols - 1) * colSpacing + aisleGap;
-  const width = Math.max(680, rawWidth);
+  const width = Math.max(640, rawWidth);
   const leftStart = baseMarginX + (width - rawWidth) / 2;
   const centerX = width / 2;
 
-  const rowSpacing = 74;
-  const zoneAY = 72;
-  const row0Y = 128;
+  const rowSpacing = 70;
+  const zoneAY = 66;
+  const row0Y = 122;
   const zoneAHeight =
-    warmRows > 0 ? row0Y - zoneAY + (warmRows - 1) * rowSpacing + 52 : 0;
+    warmRows > 0 ? row0Y - zoneAY + (warmRows - 1) * rowSpacing + 46 : 0;
 
-  const zoneBY = zoneAY + zoneAHeight + 12;
-  const draughtRow0Y = zoneBY + 56;
+  const zoneBY = zoneAY + zoneAHeight + 10;
+  const draughtRow0Y = zoneBY + 54;
   const zoneBHeight =
-    draughtRows > 0 ? 56 + (draughtRows - 1) * rowSpacing + 52 : 0;
+    draughtRows > 0 ? 54 + (draughtRows - 1) * rowSpacing + 46 : 0;
 
   const lastZoneBottom =
     draughtRows > 0 ? zoneBY + zoneBHeight : zoneAY + zoneAHeight;
-  const doorY = lastZoneBottom + 12;
-  const height = doorY + 46;
+  const doorY = lastZoneBottom + 10;
+  const height = doorY + 40;
 
-  const stageW = Math.min(320, Math.max(220, width * 0.36));
-  const doorW = Math.min(250, Math.max(200, width * 0.28));
+  const stageW = Math.min(310, Math.max(210, width * 0.36));
+  const doorW = Math.min(240, Math.max(195, width * 0.28));
 
   const stageLeft = centerX - stageW / 2;
   const stageRight = centerX + stageW / 2;
   const heaterXs =
-    width >= 820
+    width >= 780
       ? [
           Math.round(stageLeft * 0.42),
           Math.round(stageLeft * 0.76),
@@ -177,6 +178,72 @@ function getTableCoords(t: TableInfo, layout: HallLayout): { cx: number; cy: num
   return { cx, cy };
 }
 
+/**
+ * Compute a curved quadratic Bezier arc that starts & ends strictly outside
+ * both tables' occupancy rings so arrowheads and lines never cover table labels.
+ */
+function buildTrimmedArc(
+  p1: { cx: number; cy: number },
+  p2: { cx: number; cy: number },
+  idx: number,
+  startTrim: number,
+  endTrim: number,
+  minY = 72
+): { d: string; labelX: number; labelY: number } | null {
+  const dx = p2.cx - p1.cx;
+  const dy = p2.cy - p1.cy;
+  const dist = Math.hypot(dx, dy);
+  if (dist < 1) return null;
+
+  const ux = dx / dist;
+  const uy = dy / dist;
+
+  // Perpendicular normal — bias upward so horizontal arcs rise over the gap
+  let nx = -uy;
+  let ny = ux;
+  if (ny > 0.15) {
+    nx = -nx;
+    ny = -ny;
+  }
+
+  const arch = Math.min(76, Math.max(40, dist * 0.28)) + (idx % 3) * 10;
+  const midX = (p1.cx + p2.cx) / 2;
+  const midY = (p1.cy + p2.cy) / 2;
+
+  let ctrlX = midX + nx * arch;
+  let ctrlY = midY + ny * arch;
+
+  // Keep control point below the Stage/Mandap bar
+  if (ctrlY < minY) {
+    ctrlX = midX - nx * arch;
+    ctrlY = midY - ny * arch;
+  }
+
+  // Trim start point along tangent p1 -> ctrl
+  const sdx = ctrlX - p1.cx;
+  const sdy = ctrlY - p1.cy;
+  const sLen = Math.hypot(sdx, sdy) || 1;
+  const sx = p1.cx + (sdx / sLen) * startTrim;
+  const sy = p1.cy + (sdy / sLen) * startTrim;
+
+  // Trim end point along tangent p2 -> ctrl
+  const edx = ctrlX - p2.cx;
+  const edy = ctrlY - p2.cy;
+  const eLen = Math.hypot(edx, edy) || 1;
+  const ex = p2.cx + (edx / eLen) * endTrim;
+  const ey = p2.cy + (edy / eLen) * endTrim;
+
+  // Exact Bezier midpoint at t = 0.5
+  const labelX = 0.25 * sx + 0.5 * ctrlX + 0.25 * ex;
+  const labelY = 0.25 * sy + 0.5 * ctrlY + 0.25 * ey;
+
+  return {
+    d: `M ${sx.toFixed(1)} ${sy.toFixed(1)} Q ${ctrlX.toFixed(1)} ${ctrlY.toFixed(1)} ${ex.toFixed(1)} ${ey.toFixed(1)}`,
+    labelX,
+    labelY,
+  };
+}
+
 function getThermalColors(t: TableInfo): {
   fill: string;
   stroke: string;
@@ -184,16 +251,16 @@ function getThermalColors(t: TableInfo): {
 } {
   if (t.draught_risk) {
     return t.warmth_score <= 2
-      ? { fill: "#dbeafe", stroke: "#2563eb", text: "#1e3a8a" }
-      : { fill: "#e0f2fe", stroke: "#3b82f6", text: "#1e40af" };
+      ? { fill: "#dbeafe", stroke: "#1d4ed8", text: "#1e3a8a" }
+      : { fill: "#e0f2fe", stroke: "#2563eb", text: "#1e40af" };
   }
   if (t.warmth_score >= 10)
     return { fill: "#ffe4d6", stroke: "#c2410c", text: "#7c2d12" };
   if (t.warmth_score >= 9)
     return { fill: "#ffedd5", stroke: "#ea580c", text: "#9a3412" };
   if (t.warmth_score >= 8)
-    return { fill: "#fef3c7", stroke: "#d97706", text: "#92400e" };
-  return { fill: "#fef9e7", stroke: "#ca8a04", text: "#854d0e" };
+    return { fill: "#fef3c7", stroke: "#d97706", text: "#78350f" };
+  return { fill: "#fef9e7", stroke: "#b45309", text: "#713f12" };
 }
 
 const ARC_RADIUS = 28;
@@ -219,6 +286,8 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
   const [dragging, setDragging] = useState(false);
   const [smoothTransform, setSmoothTransform] = useState(true);
   const [replayKey, setReplayKey] = useState(0);
+  const [viewportSize, setViewportSize] = useState({ width: 0, height: 0 });
+
   const dragOrigin = useRef<{
     x: number;
     y: number;
@@ -237,6 +306,43 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
   const tables = session?.wedding.tables ?? [];
   const layout = useMemo(() => computeHallLayout(tables), [tables]);
 
+  // Measure viewport dynamically so the floorplan auto-fits to fill all available space
+  useEffect(() => {
+    const el = viewportRef.current;
+    if (!el) return;
+    const measure = () => {
+      setViewportSize({ width: el.clientWidth, height: el.clientHeight });
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  // Reset camera automatically when switching events or hall dimensions
+  useEffect(() => {
+    setSmoothTransform(true);
+    setZoom(1);
+    setPan({ x: 0, y: 0 });
+  }, [session?.wedding_id, tables.length]);
+
+  const fittedStageStyle = useMemo<React.CSSProperties>(() => {
+    if (viewportSize.width === 0 || viewportSize.height === 0) {
+      return {
+        width: "100%",
+        height: "100%",
+      };
+    }
+    // Subtract viewport padding (58px top + 50px bottom = 108px, 14px*2 = 28px sides)
+    const availW = Math.max(240, viewportSize.width - 28);
+    const availH = Math.max(200, viewportSize.height - 108);
+    const scale = Math.min(availW / layout.width, availH / layout.height);
+    return {
+      width: `${Math.floor(layout.width * scale)}px`,
+      height: `${Math.floor(layout.height * scale)}px`,
+    };
+  }, [viewportSize.width, viewportSize.height, layout.width, layout.height]);
+
   const hasDiff = movedDetails.length > 0;
   const hasSearch = matchedTables.size > 0;
   const isSolving = Boolean(
@@ -245,6 +351,26 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
   const planVersionKey = session?.plan
     ? `${session.wedding_id}-${session.plan.version}-${session.plan.committed_profile}-${replayKey}`
     : `${session?.wedding_id || "draft"}`;
+
+  const wcStats = useMemo(() => {
+    let seatedUsers = 0;
+    let occupiedTables = 0;
+    let openTables = 0;
+    for (const t of tables) {
+      if (t.wheelchair_slots <= 0) continue;
+      const count = (byTable[t.table_id] || []).reduce(
+        (s, g) => s + g.wheelchair_count,
+        0
+      );
+      if (count > 0) {
+        occupiedTables += 1;
+        seatedUsers += count;
+      } else {
+        openTables += 1;
+      }
+    }
+    return { seatedUsers, occupiedTables, openTables };
+  }, [tables, byTable]);
 
   const lensItems = useMemo(() => {
     const items: { id: CanvasLens; label: string; icon: React.ReactNode }[] = [
@@ -289,7 +415,7 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
       setSmoothTransform(false);
       const delta = e.deltaY < 0 ? 0.1 : -0.1;
       setZoom((z) =>
-        Math.min(2.0, Math.max(0.75, Number((z + delta).toFixed(2))))
+        Math.min(2.2, Math.max(0.65, Number((z + delta).toFixed(2))))
       );
     };
 
@@ -338,7 +464,7 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
   const stepZoom = useCallback((delta: number) => {
     setSmoothTransform(true);
     setZoom((z) =>
-      Math.min(2.0, Math.max(0.75, Number((z + delta).toFixed(2))))
+      Math.min(2.2, Math.max(0.65, Number((z + delta).toFixed(2))))
     );
   }, []);
 
@@ -350,8 +476,8 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
       const rawY = e.clientY - rect.top - 14;
       setHoverInfo({
         table,
-        x: Math.min(Math.max(14, rawX), Math.max(14, rect.width - 240)),
-        y: Math.min(Math.max(66, rawY), Math.max(66, rect.height - 165)),
+        x: Math.min(Math.max(14, rawX), Math.max(14, rect.width - 260)),
+        y: Math.min(Math.max(66, rawY), Math.max(66, rect.height - 175)),
       });
     },
     [dragging]
@@ -445,7 +571,7 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
         )}
       </motion.div>
 
-      {/* Pannable & Zoomable Auto-Scaling Blueprint Viewport */}
+      {/* Pannable & Zoomable Auto-Fitted Blueprint Viewport */}
       <div
         ref={viewportRef}
         className={`canvas-viewport ${dragging ? "dragging" : ""}`}
@@ -461,10 +587,8 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
         <div
           className={`canvas-stage ${smoothTransform ? "smooth" : ""}`}
           style={{
+            ...fittedStageStyle,
             transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
-            height: "calc(100% - 118px)",
-            aspectRatio: `${layout.width} / ${layout.height}`,
-            maxWidth: "94%",
           }}
         >
           <svg
@@ -507,10 +631,10 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
 
               <clipPath id="hall-interior-clip">
                 <rect
-                  x="26"
-                  y="70"
-                  width={layout.width - 52}
-                  height={layout.doorY - 78}
+                  x="22"
+                  y="64"
+                  width={layout.width - 44}
+                  height={layout.doorY - 72}
                   rx="10"
                 />
               </clipPath>
@@ -520,23 +644,23 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
                 viewBox="0 0 10 10"
                 refX="8"
                 refY="5"
-                markerWidth="6.5"
-                markerHeight="6.5"
+                markerWidth="6.2"
+                markerHeight="6.2"
                 orient="auto-start-reverse"
               >
-                <path d="M 0 1 L 10 5 L 0 9 z" fill="#d97706" />
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#b45309" />
               </marker>
             </defs>
 
             {/* Architectural Floorplan Sheet */}
             <rect
-              x="12"
-              y="10"
-              width={layout.width - 24}
-              height={layout.height - 20}
+              x="8"
+              y="8"
+              width={layout.width - 16}
+              height={layout.height - 16}
               rx="14"
               fill="#ffffff"
-              stroke="#e5e1d8"
+              stroke="#dfd9ce"
               strokeWidth="1.5"
               filter="url(#soft-lift)"
             />
@@ -544,14 +668,14 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
             {/* Zone A: Heated Hall */}
             {layout.warmRows > 0 && (
               <motion.rect
-                x="34"
+                x="22"
                 y={layout.zoneAY}
-                width={layout.width - 68}
+                width={layout.width - 44}
                 height={layout.zoneAHeight}
                 rx="10"
                 animate={{
                   fill: activeLens === "thermal" ? "#fffaf5" : "#faf9f6",
-                  stroke: activeLens === "thermal" ? "#fed7aa" : "#ece9e2",
+                  stroke: activeLens === "thermal" ? "#fdba74" : "#e5e1d8",
                 }}
                 transition={{ duration: 0.35 }}
                 strokeWidth="1"
@@ -561,14 +685,14 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
             {/* Zone B: Draught Corridor */}
             {layout.draughtRows > 0 && (
               <motion.rect
-                x="34"
+                x="22"
                 y={layout.zoneBY}
-                width={layout.width - 68}
+                width={layout.width - 44}
                 height={layout.zoneBHeight}
                 rx="10"
                 animate={{
-                  fill: activeLens === "thermal" ? "#f0f7ff" : "#f7f8fa",
-                  stroke: activeLens === "thermal" ? "#bfdbfe" : "#e5e8ef",
+                  fill: activeLens === "thermal" ? "#f0f7ff" : "#f5f7fa",
+                  stroke: activeLens === "thermal" ? "#93c5fd" : "#dce2ec",
                 }}
                 transition={{ duration: 0.35 }}
                 strokeWidth="1"
@@ -587,7 +711,7 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
                 >
                   {layout.airflowXs.map((ax, i) => {
                     const curveX =
-                      ax + (ax < layout.centerX ? -42 : ax > layout.centerX ? 42 : 0);
+                      ax + (ax < layout.centerX ? -40 : ax > layout.centerX ? 40 : 0);
                     const startY = layout.doorY - 2;
                     const endY = layout.zoneBY + 18;
                     const midY = (startY + endY) / 2;
@@ -596,7 +720,7 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
                         key={ax}
                         d={`M ${ax} ${startY} Q ${ax} ${midY} ${curveX} ${endY}`}
                         fill="none"
-                        stroke="#3b82f6"
+                        stroke="#2563eb"
                         strokeWidth="1.6"
                         strokeLinecap="round"
                         strokeDasharray="7 11"
@@ -615,7 +739,7 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
               )}
             </AnimatePresence>
 
-            {/* Wheelchair Aisle Lanes (Wheelchair Lens) */}
+            {/* Subtle Wheelchair Aisle Lane Guides (Wheelchair Lens) */}
             <AnimatePresence>
               {activeLens === "wheelchair" && layout.warmRows > 0 && (
                 <motion.g
@@ -632,15 +756,18 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
                     return (
                       <motion.rect
                         key={col}
-                        x={cx - 42}
+                        x={cx - 38}
                         y={layout.zoneAY + 24}
-                        width="84"
-                        height={Math.max(60, layout.zoneAHeight - 36)}
+                        width="76"
+                        height={Math.max(60, layout.zoneAHeight - 34)}
                         rx="8"
-                        fill="#059669"
-                        initial={{ opacity: 0, scaleY: 0.92 }}
-                        animate={{ opacity: 0.08, scaleY: 1 }}
-                        transition={{ duration: 0.4, delay: idx * 0.05 }}
+                        fill="#047857"
+                        stroke="#047857"
+                        strokeOpacity="0.18"
+                        strokeDasharray="4 4"
+                        initial={{ opacity: 0, scaleY: 0.94 }}
+                        animate={{ opacity: 0.05, scaleY: 1 }}
+                        transition={{ duration: 0.35, delay: idx * 0.04 }}
                       />
                     );
                   })}
@@ -651,23 +778,23 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
             {/* Subtle Central Aisle Line */}
             <line
               x1={layout.centerX}
-              y1="66"
+              y1="62"
               x2={layout.centerX}
               y2={layout.doorY - 6}
-              stroke="#e8e5de"
+              stroke="#dfd9ce"
               strokeWidth="1"
               strokeDasharray="4 5"
             />
 
-            {/* Dynamic Zone Headers */}
+            {/* Dynamic Zone Headers (Higher Contrast) */}
             {layout.warmRows > 0 && (
               <text
-                x="48"
+                x="36"
                 y={layout.zoneAY + 16}
-                fill={activeLens === "thermal" ? "#9a3412" : "#85827a"}
-                fontSize="9"
+                fill={activeLens === "thermal" ? "#9a3412" : "#57534e"}
+                fontSize="9.2"
                 fontWeight="700"
-                letterSpacing="0.1em"
+                letterSpacing="0.09em"
                 fontFamily="JetBrains Mono, monospace"
               >
                 HEATED HALL · ELDER-SAFE ({layout.warmSeats} SEATS)
@@ -676,12 +803,12 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
 
             {layout.draughtRows > 0 && (
               <text
-                x="48"
+                x="36"
                 y={layout.zoneBY + 16}
-                fill={activeLens === "thermal" ? "#1e40af" : "#85827a"}
-                fontSize="9"
+                fill={activeLens === "thermal" ? "#1e40af" : "#57534e"}
+                fontSize="9.2"
                 fontWeight="700"
-                letterSpacing="0.1em"
+                letterSpacing="0.09em"
                 fontFamily="JetBrains Mono, monospace"
               >
                 ENTRANCE DRAUGHT ZONE · NO ELDERS ({layout.draughtSeats} SEATS)
@@ -690,15 +817,15 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
 
             {/* Radiant Space Heaters */}
             {layout.heaterXs.map((hx, i) => (
-              <g key={hx} opacity={activeLens === "thermal" ? 1 : 0.4}>
+              <g key={hx} opacity={activeLens === "thermal" ? 1 : 0.48}>
                 {activeLens === "thermal" && (
                   <>
                     <motion.circle
                       cx={hx}
-                      cy={44}
-                      r="86"
+                      cy={40}
+                      r="84"
                       fill="url(#thermal-heater)"
-                      animate={{ r: [72, 98, 72], opacity: [0.65, 1, 0.65] }}
+                      animate={{ r: [70, 96, 70], opacity: [0.65, 1, 0.65] }}
                       transition={{
                         duration: 3.2,
                         repeat: Infinity,
@@ -708,12 +835,12 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
                     />
                     <motion.circle
                       cx={hx}
-                      cy={42}
+                      cy={38}
                       r="10"
                       fill="none"
                       stroke="#fb923c"
                       strokeWidth="1.2"
-                      animate={{ r: [9, 26], opacity: [0.7, 0] }}
+                      animate={{ r: [9, 25], opacity: [0.7, 0] }}
                       transition={{
                         duration: 2.6,
                         repeat: Infinity,
@@ -725,20 +852,20 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
                 )}
                 <circle
                   cx={hx}
-                  cy={42}
+                  cy={38}
                   r="8"
                   fill="#fff7ed"
                   stroke="#ea580c"
                   strokeWidth="1.3"
                 />
-                <circle cx={hx} cy={42} r="2.6" fill="#ea580c" />
+                <circle cx={hx} cy={38} r="2.6" fill="#ea580c" />
               </g>
             ))}
 
             {/* Stage / Mandap */}
             <rect
               x={layout.centerX - layout.stageW / 2}
-              y="26"
+              y="22"
               width={layout.stageW}
               height="32"
               rx="8"
@@ -746,7 +873,7 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
             />
             <text
               x={layout.centerX}
-              y="46"
+              y="42"
               textAnchor="middle"
               fill="#ffffff"
               fontSize="10.5"
@@ -763,15 +890,15 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
               width={layout.doorW}
               height="24"
               rx="6"
-              fill={activeLens === "thermal" ? "#dbeafe" : "#f1efe9"}
-              stroke={activeLens === "thermal" ? "#3b82f6" : "#d6d2c8"}
+              fill={activeLens === "thermal" ? "#dbeafe" : "#efede7"}
+              stroke={activeLens === "thermal" ? "#2563eb" : "#c7c1b5"}
               strokeWidth="1"
             />
             <text
               x={layout.centerX}
-              y={layout.doorY + 16}
+              y={layout.doorY + 15.5}
               textAnchor="middle"
-              fill={activeLens === "thermal" ? "#1e3a8a" : "#52504c"}
+              fill={activeLens === "thermal" ? "#1e3a8a" : "#3f3d39"}
               fontSize="9.5"
               fontWeight="700"
               letterSpacing="0.12em"
@@ -780,7 +907,7 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
               MAIN ENTRANCE DOORS
             </text>
 
-            {/* Rival Separation Arcs (Rivals Lens) */}
+            {/* Rival Separation Arcs (Rim-to-Rim so labels stay clear) */}
             <AnimatePresence>
               {activeLens === "rivals" && assignment && session && (
                 <motion.g
@@ -794,19 +921,18 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
                     if (!t1 || !t2) return null;
                     const p1 = getTableCoords(t1, layout);
                     const p2 = getTableCoords(t2, layout);
-                    const lift = 22 + (idx % 3) * 12;
-                    const mx = (p1.cx + p2.cx) / 2;
-                    const my = (p1.cy + p2.cy) / 2 - lift;
+                    const arc = buildTrimmedArc(p1, p2, idx, 29, 29, 72);
+                    if (!arc) return null;
                     return (
                       <g key={`rival-${edge.g1}-${edge.g2}-${idx}`}>
                         <motion.path
-                          d={`M ${p1.cx} ${p1.cy} Q ${mx} ${my} ${p2.cx} ${p2.cy}`}
+                          d={arc.d}
                           fill="none"
                           stroke="#9f1239"
                           strokeWidth="1.9"
                           strokeDasharray="5 4"
                           initial={{ pathLength: 0, opacity: 0 }}
-                          animate={{ pathLength: 1, opacity: 0.78 }}
+                          animate={{ pathLength: 1, opacity: 0.82 }}
                           transition={{
                             duration: 0.65,
                             delay: idx * 0.08,
@@ -814,7 +940,7 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
                           }}
                         />
                         <motion.g
-                          transform={`translate(${mx}, ${my + lift * 0.48})`}
+                          transform={`translate(${arc.labelX}, ${arc.labelY})`}
                           initial={{ opacity: 0 }}
                           animate={{ opacity: 1 }}
                           transition={{ delay: 0.35 + idx * 0.08 }}
@@ -847,12 +973,16 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
               const { cx, cy } = getTableCoords(t, layout);
               const groupsHere = byTable[t.table_id] || [];
               const seatedPeople = groupsHere.reduce((s, g) => s + g.size, 0);
+              const wcSeatedCount = groupsHere.reduce(
+                (s, g) => s + g.wheelchair_count,
+                0
+              );
               const occupancyRatio = session?.plan
                 ? Math.min(1, seatedPeople / t.capacity_seats)
                 : 0;
               const targetOffset = ARC_CIRCUMFERENCE * (1 - occupancyRatio);
               const hasElder = groupsHere.some((g) => g.has_elder);
-              const hasWc = groupsHere.some((g) => g.wheelchair_count > 0);
+              const hasWc = wcSeatedCount > 0;
               const isLocked = Boolean(session?.locked_tables.includes(t.table_id));
               const isSelected = selectedTableId === t.table_id;
               const isNew = recentTables.has(t.table_id);
@@ -860,22 +990,26 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
               const isHit = matchedTables.has(t.table_id);
               const isRivalTable = rivalTableIds.has(t.table_id);
 
-              let dimmed = false;
+              let targetOpacity = 1;
               if (hasSearch) {
-                dimmed = !isHit;
+                targetOpacity = isHit ? 1 : 0.16;
               } else if (activeLens === "rivals") {
-                dimmed = !isRivalTable;
+                targetOpacity = isRivalTable ? 1 : 0.16;
               } else if (activeLens === "wheelchair") {
-                dimmed = t.wheelchair_slots === 0;
+                if (hasWc) targetOpacity = 1;
+                else if (t.wheelchair_slots > 0) targetOpacity = 0.65;
+                else targetOpacity = 0.14;
               } else if (activeLens === "diff") {
-                dimmed = !isNew && !isMoved;
+                targetOpacity = isNew || isMoved ? 1 : 0.18;
               }
+              if (isSelected) targetOpacity = 1;
 
               let fill = "#ffffff";
-              let stroke = "#d6d2c8";
+              let stroke = "#cfc9bc";
+              let strokeDash: string | undefined = undefined;
               let arcColor = "#141413";
               let labelColor = "#141413";
-              let subColor = "#85827a";
+              let subColor = "#57534e";
 
               if (activeLens === "thermal") {
                 const th = getThermalColors(t);
@@ -884,34 +1018,43 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
                 arcColor = th.stroke;
                 labelColor = th.text;
                 subColor = th.text;
-              } else if (
-                activeLens === "wheelchair" &&
-                t.wheelchair_slots > 0
-              ) {
-                fill = hasWc ? "#ecfdf5" : "#ffffff";
-                stroke = hasWc ? "#059669" : "#6ee7b7";
-                arcColor = "#059669";
+              } else if (activeLens === "wheelchair" && t.wheelchair_slots > 0) {
+                if (hasWc) {
+                  fill = "#d1fae5";
+                  stroke = "#047857";
+                  arcColor = "#047857";
+                  labelColor = "#064e3b";
+                  subColor = "#065f46";
+                } else {
+                  fill = "#fafaf9";
+                  stroke = "#94a3b8";
+                  strokeDash = "3.5 2.5";
+                  arcColor = "#94a3b8";
+                  labelColor = "#57534e";
+                  subColor = "#57534e";
+                }
               } else if (activeLens === "rivals" && isRivalTable) {
                 fill = "#fff1f2";
                 stroke = "#9f1239";
                 arcColor = "#9f1239";
               } else if (isNew) {
                 fill = "#ecfdf5";
-                stroke = "#059669";
-                arcColor = "#059669";
+                stroke = "#047857";
+                arcColor = "#047857";
               } else if (isMoved) {
                 fill = "#fffbeb";
-                stroke = "#d97706";
-                arcColor = "#d97706";
+                stroke = "#b45309";
+                arcColor = "#b45309";
               } else if (t.draught_risk) {
                 fill = "#f8fafc";
-                stroke = "#cbd5e1";
+                stroke = "#b6c2d1";
                 arcColor = "#475569";
               }
 
               if (isHit) {
-                stroke = "#2563eb";
-                arcColor = "#2563eb";
+                stroke = "#1d4ed8";
+                arcColor = "#1d4ed8";
+                strokeDash = undefined;
               }
 
               const subText =
@@ -920,8 +1063,8 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
                   : activeLens === "wheelchair"
                   ? t.wheelchair_slots > 0
                     ? hasWc
-                      ? "WC IN USE"
-                      : "WC OPEN"
+                      ? `W ${wcSeatedCount}/${t.wheelchair_slots}`
+                      : "OPEN"
                     : "—"
                   : session?.plan
                   ? `${seatedPeople}/${t.capacity_seats}`
@@ -945,7 +1088,7 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
                   <motion.g
                     initial={{ opacity: 0, scale: 0.85 }}
                     animate={{
-                      opacity: dimmed && !isSelected ? 0.18 : 1,
+                      opacity: targetOpacity,
                       scale: isSolving ? [1, 0.97, 1] : 1,
                     }}
                     whileHover={{ scale: 1.09 }}
@@ -973,9 +1116,9 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
                         <motion.circle
                           r="24"
                           fill="none"
-                          stroke="#059669"
+                          stroke="#047857"
                           strokeWidth="2.2"
-                          animate={{ r: [24, 44], opacity: [0.85, 0] }}
+                          animate={{ r: [24, 42], opacity: [0.85, 0] }}
                           transition={{
                             duration: 2.0,
                             repeat: Infinity,
@@ -985,9 +1128,9 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
                         <motion.circle
                           r="24"
                           fill="none"
-                          stroke="#059669"
+                          stroke="#047857"
                           strokeWidth="1.4"
-                          animate={{ r: [24, 44], opacity: [0.6, 0] }}
+                          animate={{ r: [24, 42], opacity: [0.6, 0] }}
                           transition={{
                             duration: 2.0,
                             repeat: Infinity,
@@ -1003,9 +1146,9 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
                       <motion.circle
                         r="26"
                         fill="none"
-                        stroke="#059669"
-                        strokeWidth="1.5"
-                        animate={{ r: [25, 36], opacity: [0.65, 0] }}
+                        stroke="#047857"
+                        strokeWidth="1.6"
+                        animate={{ r: [25, 36], opacity: [0.7, 0] }}
                         transition={{
                           duration: 1.9,
                           repeat: Infinity,
@@ -1017,7 +1160,7 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
                     {/* Selection Reticle */}
                     {isSelected && (
                       <motion.circle
-                        r="33"
+                        r="32.5"
                         fill="none"
                         stroke="#141413"
                         strokeWidth="2"
@@ -1034,7 +1177,7 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
                           <circle
                             r={ARC_RADIUS}
                             fill="none"
-                            stroke="#ece9e2"
+                            stroke="#e5e1d8"
                             strokeWidth="2.5"
                           />
                           <motion.circle
@@ -1061,7 +1204,15 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
                       r="23.5"
                       fill={fill}
                       stroke={isSelected ? "#141413" : stroke}
-                      strokeWidth={isSelected || isNew || isHit ? 2.2 : 1.3}
+                      strokeWidth={
+                        isSelected ||
+                        isNew ||
+                        isHit ||
+                        (activeLens === "wheelchair" && hasWc)
+                          ? 2.4
+                          : 1.4
+                      }
+                      strokeDasharray={strokeDash}
                       style={{ transition: "fill 0.25s ease, stroke 0.25s ease" }}
                     />
 
@@ -1070,7 +1221,7 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
                       y="-2"
                       textAnchor="middle"
                       fill={labelColor}
-                      fontSize="10.5"
+                      fontSize="10.8"
                       fontWeight="700"
                       fontFamily="JetBrains Mono, monospace"
                     >
@@ -1079,15 +1230,15 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
 
                     {/* Context Sublabel */}
                     <text
-                      y="10.5"
+                      y="10.8"
                       textAnchor="middle"
                       fill={subColor}
                       fontSize={
                         activeLens === "wheelchair" && t.wheelchair_slots > 0
-                          ? "6.6"
-                          : "8.6"
+                          ? "7.6"
+                          : "8.8"
                       }
-                      fontWeight="600"
+                      fontWeight="700"
                       fontFamily="JetBrains Mono, monospace"
                     >
                       {subText}
@@ -1119,29 +1270,54 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
                       </motion.g>
                     )}
 
-                    {/* Elder Marker in Thermal Lens */}
+                    {/* Elder Diamond + 'E' Badge in Thermal Lens */}
                     {activeLens === "thermal" && hasElder && (
-                      <circle
-                        cx="19"
-                        cy="-18"
-                        r="4.5"
-                        fill="#9f1239"
-                        stroke="#ffffff"
-                        strokeWidth="1.3"
-                      />
+                      <g transform="translate(19, -18)">
+                        <polygon
+                          points="0,-8 8,0 0,8 -8,0"
+                          fill="#9f1239"
+                          stroke="#ffffff"
+                          strokeWidth="1.2"
+                        />
+                        <text
+                          y="2.7"
+                          textAnchor="middle"
+                          fill="#ffffff"
+                          fontSize="7.4"
+                          fontWeight="800"
+                          fontFamily="JetBrains Mono, monospace"
+                        >
+                          E
+                        </text>
+                      </g>
                     )}
 
-                    {/* Occupied WC Marker in Seating Lens */}
-                    {activeLens === "seating" && hasWc && (
-                      <circle
-                        cx="19"
-                        cy="-18"
-                        r="4.5"
-                        fill="#059669"
-                        stroke="#ffffff"
-                        strokeWidth="1.3"
-                      />
-                    )}
+                    {/* Wheelchair Square + 'W' Badge in Seating & Wheelchair Lenses */}
+                    {(activeLens === "seating" || activeLens === "wheelchair") &&
+                      hasWc && (
+                        <g transform="translate(19, -18)">
+                          <rect
+                            x="-7"
+                            y="-7"
+                            width="14"
+                            height="14"
+                            rx="3.5"
+                            fill="#047857"
+                            stroke="#ffffff"
+                            strokeWidth="1.3"
+                          />
+                          <text
+                            y="2.6"
+                            textAnchor="middle"
+                            fill="#ffffff"
+                            fontSize="7.5"
+                            fontWeight="800"
+                            fontFamily="JetBrains Mono, monospace"
+                          >
+                            W
+                          </text>
+                        </g>
+                      )}
                   </motion.g>
                 </g>
               );
@@ -1157,8 +1333,8 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
                     exit={{ opacity: 0 }}
                   >
                     <motion.rect
-                      x="26"
-                      width={layout.width - 52}
+                      x="22"
+                      width={layout.width - 44}
                       height="92"
                       fill="url(#solver-scan-beam)"
                       animate={{ y: [0, layout.doorY - 96, 0] }}
@@ -1169,8 +1345,8 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
                       }}
                     />
                     <motion.line
-                      x1="26"
-                      x2={layout.width - 26}
+                      x1="22"
+                      x2={layout.width - 22}
                       stroke="#9f1239"
                       strokeWidth="1.8"
                       opacity="0.55"
@@ -1189,7 +1365,7 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
               )}
             </AnimatePresence>
 
-            {/* Animated Relocation Arcs + Traveling Guest Particles */}
+            {/* Rim-to-Rim Animated Relocation Arcs (Never Cover Table Labels) */}
             {(activeLens === "diff" || activeLens === "seating") &&
               movedDetails.map((m, idx) => {
                 const fromT = tableMap.get(m.from_table);
@@ -1197,35 +1373,30 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
                 if (!fromT || !toT) return null;
                 const p1 = getTableCoords(fromT, layout);
                 const p2 = getTableCoords(toT, layout);
-                const lift = Math.min(
-                  56,
-                  Math.max(26, Math.hypot(p2.cx - p1.cx, p2.cy - p1.cy) * 0.22)
-                );
-                const mx = (p1.cx + p2.cx) / 2;
-                const my = (p1.cy + p2.cy) / 2 - lift;
-                const d = `M ${p1.cx} ${p1.cy} Q ${mx} ${my} ${p2.cx} ${p2.cy}`;
+                const arc = buildTrimmedArc(p1, p2, idx, 30, 34, 72);
+                if (!arc) return null;
                 const pathId = `reloc-path-${m.group_id}-${replayKey}`;
                 const isFocused = focusedDiffGroupId === m.group_id;
 
                 return (
                   <g
                     key={`diff-${m.group_id}-${idx}-${replayKey}`}
-                    opacity={focusedDiffGroupId && !isFocused ? 0.22 : 1}
-                    style={{ transition: "opacity 0.2s ease" }}
+                    opacity={focusedDiffGroupId && !isFocused ? 0.2 : 1}
+                    style={{ transition: "opacity 0.2s ease", pointerEvents: "none" }}
                   >
                     <path
-                      d={d}
+                      d={arc.d}
                       fill="none"
                       stroke="#ffffff"
-                      strokeWidth="5.5"
+                      strokeWidth="4.2"
                       opacity="0.92"
                     />
                     <motion.path
                       id={pathId}
-                      d={d}
+                      d={arc.d}
                       fill="none"
-                      stroke={isFocused ? "#b45309" : "#d97706"}
-                      strokeWidth={isFocused ? "3.2" : "2.3"}
+                      stroke={isFocused ? "#92400e" : "#b45309"}
+                      strokeWidth={isFocused ? "3" : "2.2"}
                       strokeLinecap="round"
                       markerEnd="url(#diff-arrow)"
                       initial={{ pathLength: 0, opacity: 0.2 }}
@@ -1238,7 +1409,7 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
                     />
 
                     <circle
-                      r={isFocused ? 5.2 : 4.2}
+                      r={isFocused ? 4.8 : 3.8}
                       fill="#f59e0b"
                       stroke="#ffffff"
                       strokeWidth="1.2"
@@ -1257,7 +1428,7 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
                     </circle>
 
                     <motion.g
-                      transform={`translate(${mx}, ${my + lift * 0.45})`}
+                      transform={`translate(${arc.labelX}, ${arc.labelY})`}
                       initial={{ opacity: 0 }}
                       animate={{ opacity: 1 }}
                       transition={{ delay: 0.42 + idx * 0.16, ...SPRING_GENTLE }}
@@ -1269,6 +1440,8 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
                         height="17"
                         rx="8.5"
                         fill="#141413"
+                        stroke="#ffffff"
+                        strokeWidth="1.1"
                       />
                       <text
                         y="3"
@@ -1291,7 +1464,7 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
       {/* Live Step Functions Capsule */}
       <LiveSolveCapsule job={job} />
 
-      {/* Context-Aware Bottom-Left Legend */}
+      {/* Context-Aware Bottom-Left Legend (Shape + Letter Encoded) */}
       <div className="canvas-bottom-left">
         <AnimatePresence mode="wait">
           <motion.div
@@ -1310,10 +1483,12 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
                 </span>
                 <span className="legend-item">
                   <span className="legend-dot" style={{ background: "#2563eb" }} />
-                  Draught Airflow
+                  Draught Zone
                 </span>
                 <span className="legend-item">
-                  <span className="legend-dot" style={{ background: "#9f1239" }} />
+                  <span className="shape-badge elder" aria-hidden="true">
+                    <span>E</span>
+                  </span>
                   Elder Seated
                 </span>
               </>
@@ -1329,12 +1504,16 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
             {activeLens === "wheelchair" && (
               <>
                 <span className="legend-item">
-                  <span className="legend-dot" style={{ background: "#059669" }} />
-                  Wheelchair Occupied
+                  <span className="shape-badge wc" aria-hidden="true">
+                    W
+                  </span>
+                  Wheelchair Seated ({wcStats.seatedUsers}p · {wcStats.occupiedTables} tables)
                 </span>
                 <span className="legend-item">
-                  <span className="legend-dot" style={{ background: "#6ee7b7" }} />
-                  Accessible Aisle Open
+                  <span className="shape-badge open-wc" aria-hidden="true">
+                    0
+                  </span>
+                  Open Accessible Aisle ({wcStats.openTables} tables)
                 </span>
               </>
             )}
@@ -1346,13 +1525,15 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
                   Occupancy Ring
                 </span>
                 <span className="legend-item">
-                  <span className="legend-dot" style={{ background: "#059669" }} />
-                  {hasDiff ? "New Late RSVP" : "Wheelchair Seated"}
+                  <span className="shape-badge wc" aria-hidden="true">
+                    W
+                  </span>
+                  {hasDiff ? "New Late RSVP / WC" : "Wheelchair Seated"}
                 </span>
                 {hasDiff && (
                   <span className="legend-item">
-                    <span className="legend-dot" style={{ background: "#d97706" }} />
-                    Animated Move Route
+                    <span className="legend-dot" style={{ background: "#b45309" }} />
+                    Relocation Route
                   </span>
                 )}
               </>
@@ -1391,7 +1572,7 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
         </button>
       </div>
 
-      {/* Spring Hover Tooltip */}
+      {/* Spring Hover Tooltip (With Bride/Groom/WC Shape+Letter Markers) */}
       <AnimatePresence>
         {hoverInfo && (
           <motion.div
@@ -1405,7 +1586,7 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
               backgroundColor: "#141413",
               color: "#ffffff",
               boxShadow: "0 10px 28px rgba(20, 20, 19, 0.24)",
-              border: "1px solid rgba(255, 255, 255, 0.12)",
+              border: "1px solid rgba(255, 255, 255, 0.14)",
             }}
             initial={{ opacity: 0, scale: 0.94, y: 4 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
@@ -1414,12 +1595,12 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
           >
             <div className="hover-tip-head">
               <span>Table {hoverInfo.table.table_id}</span>
-              <span style={{ color: "#a8a29e" }}>
+              <span style={{ color: "#d6d3d1" }}>
                 {hoverSeats}/{hoverInfo.table.capacity_seats} · W{hoverInfo.table.warmth_score}
               </span>
             </div>
             {hoverGroups.length === 0 ? (
-              <div style={{ color: "#a8a29e" }}>
+              <div style={{ color: "#d6d3d1" }}>
                 {session?.plan ? "Open buffer table" : "Unassigned"}
               </div>
             ) : (
@@ -1427,20 +1608,49 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
                 <div key={g.group_id} className="hover-tip-row">
                   <span
                     style={{
-                      overflow: "hidden",
-                      textOverflow: "ellipsis",
-                      whiteSpace: "nowrap",
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 6,
+                      minWidth: 0,
                     }}
                   >
-                    {g.label}
+                    <span
+                      className={`shape-badge ${g.side}`}
+                      aria-label={g.side === "bride" ? "Bride side" : "Groom side"}
+                    >
+                      <span>{g.side === "bride" ? "B" : "G"}</span>
+                    </span>
+                    <span
+                      style={{
+                        overflow: "hidden",
+                        textOverflow: "ellipsis",
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      {g.label}
+                    </span>
                   </span>
                   <span
                     style={{
-                      fontFamily: "var(--font-mono)",
-                      color: "#fcd34d",
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 4,
+                      flexShrink: 0,
                     }}
                   >
-                    {g.size}p
+                    {g.wheelchair_count > 0 && (
+                      <span className="shape-badge wc" title="Wheelchair guest">
+                        W
+                      </span>
+                    )}
+                    <span
+                      style={{
+                        fontFamily: "var(--font-mono)",
+                        color: "#fcd34d",
+                      }}
+                    >
+                      {g.size}p
+                    </span>
                   </span>
                 </div>
               ))

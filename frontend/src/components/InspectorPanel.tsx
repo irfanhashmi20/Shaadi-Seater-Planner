@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   ArrowRight,
@@ -91,6 +91,22 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
 }) => {
   const [guestFilter, setGuestFilter] = useState<GuestFilter>("all");
   const [traceOpen, setTraceOpen] = useState(false);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+
+  const planVersion = session?.plan?.version ?? "";
+  const planMode = session?.plan?.mode ?? "";
+
+  // Auto-scroll side panel to top when a Late RSVP / new plan lands or tabs switch
+  useEffect(() => {
+    const scrollTop = () => {
+      if (scrollRef.current) {
+        scrollRef.current.scrollTo({ top: 0, behavior: "smooth" });
+      }
+    };
+    scrollTop();
+    const t = window.setTimeout(scrollTop, 180);
+    return () => window.clearTimeout(t);
+  }, [planVersion, planMode, movedDetails.length, activeTab, selectedTableId]);
 
   const selectedTable = tableMap.get(selectedTableId);
   const selectedGroups = byTable[selectedTableId] || [];
@@ -228,7 +244,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
         </div>
       </div>
 
-      <div className="inspector-scroll">
+      <div className="inspector-scroll" ref={scrollRef}>
         <AnimatePresence mode="wait">
           {/* ================= TAB 1: OVERVIEW ================= */}
           {activeTab === "overview" && (
@@ -267,8 +283,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                     <div className="diff-callout-sub">
                       Repaired in {kpis.groups_moved} group shifts with 0 violations
                       {kpis.total_guests >= 380
-                        ? " (unpenalized full re-solve moves ~236 guests)."
-                        : " using minimal-perturbation move budgets."}
+                        ? " (naive full re-solving scrambles up to ~379 guests)."
+                        : " using minimal-perturbation move caps."}
                     </div>
                   </motion.div>
 
@@ -295,10 +311,18 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                               }}
                             >
                               <div className="family-top">
-                                <span>{g.label}</span>
+                                <span className="family-name">
+                                  <span
+                                    className={`shape-badge ${g.side}`}
+                                    title={g.side === "bride" ? "Bride side" : "Groom side"}
+                                  >
+                                    <span>{g.side === "bride" ? "B" : "G"}</span>
+                                  </span>
+                                  <span>{g.label}</span>
+                                </span>
                                 <span className="chip new">{tid || "—"}</span>
                               </div>
-                              <div style={{ fontSize: "0.72rem", color: "#065f46", marginTop: 3 }}>
+                              <div style={{ fontSize: "0.73rem", color: "#065f46", marginTop: 4 }}>
                                 {g.size} guests ({g.units}u) ·{" "}
                                 {g.has_elder ? "Heated elder-safe" : "Seated"}
                                 {g.wheelchair_count > 0 ? " · WC aisle" : ""}
@@ -342,7 +366,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                           >
                             {m.label}
                           </div>
-                          <div style={{ fontSize: "0.7rem", color: "var(--ink-muted)" }}>
+                          <div style={{ fontSize: "0.72rem", color: "var(--ink-muted)" }}>
                             {m.size} guests · {m.tier}
                           </div>
                         </div>
@@ -357,7 +381,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 </>
               )}
 
-              {/* Plan Health 2x2 Grid */}
+              {/* Plan Health 2x2 Grid with Plain-English Captions */}
               <div className="sec-title">
                 <span>Plan Metrics</span>
                 {session?.plan && (
@@ -374,8 +398,9 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                     <AnimatedNumber value={totalGuests} />
                   </div>
                   <div className="stat-sub">
-                    of {totalSeats} seats ({slackPct}% slack)
+                    of {totalSeats} seats ({slackPct}% buffer)
                   </div>
+                  <div className="stat-help">Extra seats reserved for late RSVPs</div>
                 </div>
 
                 <div className="stat-card">
@@ -392,7 +417,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                       "—"
                     )}
                   </div>
-                  <div className="stat-sub">Independent check</div>
+                  <div className="stat-sub">Independent rule audit</div>
+                  <div className="stat-help">Elders, rivals, WC aisles & capacity</div>
                 </div>
 
                 <div className="stat-card">
@@ -407,7 +433,10 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                   <div className="stat-sub">
                     {kpis
                       ? `B ${kpis.bride_elder_avg_warmth} · G ${kpis.groom_elder_avg_warmth}`
-                      : "Bride vs Groom"}
+                      : "Bride vs Groom elders"}
+                  </div>
+                  <div className="stat-help">
+                    Warmth gap between both sides (0.00 = equal)
                   </div>
                 </div>
 
@@ -424,6 +453,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                     )}
                   </div>
                   <div className="stat-sub">Same or adjacent table</div>
+                  <div className="stat-help">Requested family pairs kept close</div>
                 </div>
               </div>
 
@@ -432,14 +462,19 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 <span>Parallel Strategies</span>
                 <span>{session?.plan?.mode || "READY"}</span>
               </div>
+              <p className="sec-caption">
+                {session?.plan?.mode === "REPAIR"
+                  ? "Repair tiers cap how many seated guests may move (P0 = 0, P10 ≤ 10, P20 ≤ 20)."
+                  : "Three CP-SAT trade-offs run concurrently on AWS Step Functions — click any to switch."}
+              </p>
 
               {!session?.plan?.candidate_summaries ? (
                 <div
                   className="family-card"
-                  style={{ fontSize: "0.78rem", color: "var(--ink-muted)", lineHeight: 1.5 }}
+                  style={{ fontSize: "0.78rem", color: "var(--ink-secondary)", lineHeight: 1.5 }}
                 >
                   Click <strong>Optimize</strong> in the top bar (or open{" "}
-                  <strong>Setup</strong> to configure your own guest count or upload a CSV) to run
+                  <strong>Setup Event</strong> to set a custom guest count or upload a CSV) to run
                   3 concurrent CP-SAT profiles.
                 </div>
               ) : (
@@ -495,7 +530,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                           <div
                             style={{
                               marginTop: 4,
-                              fontSize: "0.71rem",
+                              fontSize: "0.72rem",
                               color: "#991b1b",
                               display: "flex",
                               alignItems: "flex-start",
@@ -505,8 +540,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                           >
                             <XCircle size={12} style={{ flexShrink: 0, marginTop: 2 }} />
                             <span>
-                              Zero-move fit impossible: warm aisle tables lack contiguous units for
-                              the incoming family.
+                              Zero-move fit impossible: heated aisle tables lack open space for the
+                              incoming family without shifting anyone.
                             </span>
                           </div>
                         )}
@@ -629,25 +664,25 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 </motion.button>
               </div>
 
-              {/* Radial Spring-Animated N-Chair Architectural Diagram */}
+              {/* Radial Shape+Letter N-Chair Architectural Diagram */}
               <div className="table-closeup-card">
                 <svg
-                  width="104"
-                  height="104"
-                  viewBox="0 0 104 104"
+                  width="116"
+                  height="116"
+                  viewBox="0 0 116 116"
                   aria-label={`Close-up seating layout for table ${selectedTable.table_id}`}
                   style={{ flexShrink: 0 }}
                 >
                   {closeupSeats.map((seat, idx) => {
                     const stepDeg = 360 / Math.max(1, closeupSeats.length);
                     const angle = (idx * stepDeg - 90) * (Math.PI / 180);
-                    const sx = 52 + Math.cos(angle) * 41;
-                    const sy = 52 + Math.sin(angle) * 41;
+                    const sx = 58 + Math.cos(angle) * 45;
+                    const sy = 58 + Math.sin(angle) * 45;
 
                     return (
                       <motion.g
                         key={`${selectedTable.table_id}-seat-${idx}`}
-                        initial={{ opacity: 0, x: 52, y: 52, scale: 0.4 }}
+                        initial={{ opacity: 0, x: 58, y: 58, scale: 0.4 }}
                         animate={{ opacity: 1, x: sx, y: sy, scale: 1 }}
                         transition={{
                           delay: idx * 0.025,
@@ -655,27 +690,64 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                         }}
                       >
                         {seat.kind === "wc" ? (
-                          <rect
-                            x="-5.2"
-                            y="-5.2"
-                            width="10.4"
-                            height="10.4"
-                            rx="3"
-                            fill="#059669"
-                          />
+                          <>
+                            <rect
+                              x="-7"
+                              y="-7"
+                              width="14"
+                              height="14"
+                              rx="3.2"
+                              fill="#047857"
+                            />
+                            <text
+                              y="2.7"
+                              textAnchor="middle"
+                              fill="#ffffff"
+                              fontSize="7.5"
+                              fontWeight="800"
+                              fontFamily="JetBrains Mono, monospace"
+                            >
+                              W
+                            </text>
+                          </>
+                        ) : seat.kind === "bride" ? (
+                          <>
+                            <polygon
+                              points="0,-8.5 8.5,0 0,8.5 -8.5,0"
+                              fill="#be185d"
+                            />
+                            <text
+                              y="2.7"
+                              textAnchor="middle"
+                              fill="#ffffff"
+                              fontSize="7.4"
+                              fontWeight="800"
+                              fontFamily="JetBrains Mono, monospace"
+                            >
+                              B
+                            </text>
+                          </>
+                        ) : seat.kind === "groom" ? (
+                          <>
+                            <circle r="7" fill="#0f766e" />
+                            <text
+                              y="2.7"
+                              textAnchor="middle"
+                              fill="#ffffff"
+                              fontSize="7.4"
+                              fontWeight="800"
+                              fontFamily="JetBrains Mono, monospace"
+                            >
+                              G
+                            </text>
+                          </>
                         ) : (
                           <circle
-                            r={seat.kind === "empty" ? 4 : 5}
-                            fill={
-                              seat.kind === "bride"
-                                ? "#be185d"
-                                : seat.kind === "groom"
-                                ? "#0f766e"
-                                : "#ffffff"
-                            }
-                            stroke={seat.kind === "empty" ? "#c9c4ba" : "none"}
-                            strokeWidth="1.2"
-                            strokeDasharray={seat.kind === "empty" ? "2 1.5" : undefined}
+                            r="5"
+                            fill="#ffffff"
+                            stroke="#a8a29e"
+                            strokeWidth="1.3"
+                            strokeDasharray="2.2 1.8"
                           />
                         )}
                       </motion.g>
@@ -683,16 +755,16 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                   })}
 
                   <circle
-                    cx="52"
-                    cy="52"
-                    r="27"
+                    cx="58"
+                    cy="58"
+                    r="28"
                     fill="#ffffff"
-                    stroke="#d6d2c8"
+                    stroke="#cfc9bc"
                     strokeWidth="1.5"
                   />
                   <text
-                    x="52"
-                    y="50"
+                    x="58"
+                    y="55"
                     textAnchor="middle"
                     fill="#141413"
                     fontSize="12"
@@ -702,12 +774,12 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                     {selectedTable.table_id}
                   </text>
                   <text
-                    x="52"
-                    y="62"
+                    x="58"
+                    y="68"
                     textAnchor="middle"
-                    fill="#85827a"
-                    fontSize="9"
-                    fontWeight="600"
+                    fill="#57534e"
+                    fontSize="9.2"
+                    fontWeight="700"
                     fontFamily="JetBrains Mono, monospace"
                   >
                     {seatedPeople}/{selectedTable.capacity_seats}
@@ -721,8 +793,17 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                       {seatedUnits}/{selectedTable.capacity_units}u
                     </strong>
                   </div>
+                  <div
+                    style={{
+                      fontSize: "0.66rem",
+                      color: "var(--ink-muted)",
+                      marginTop: -4,
+                    }}
+                  >
+                    Standard = 2u · Wheelchair = 3u
+                  </div>
                   <div className="closeup-spec-row">
-                    <span>Warmth</span>
+                    <span>Warmth Score</span>
                     <strong>{selectedTable.warmth_score}/10</strong>
                   </div>
                   <div className="closeup-spec-row">
@@ -742,27 +823,34 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 </div>
               </div>
 
+              {/* Shape + Letter Seat Legend */}
               <div
                 style={{
                   display: "flex",
+                  flexWrap: "wrap",
                   gap: 12,
-                  marginTop: 8,
-                  fontSize: "0.69rem",
-                  color: "var(--ink-muted)",
+                  marginTop: 9,
+                  fontSize: "0.72rem",
+                  color: "var(--ink-secondary)",
                 }}
               >
                 <span className="legend-item">
-                  <span className="legend-dot" style={{ background: "var(--bride)" }} /> Bride
+                  <span className="shape-badge bride" aria-hidden="true">
+                    <span>B</span>
+                  </span>
+                  Bride
                 </span>
                 <span className="legend-item">
-                  <span className="legend-dot" style={{ background: "var(--groom)" }} /> Groom
+                  <span className="shape-badge groom" aria-hidden="true">
+                    G
+                  </span>
+                  Groom
                 </span>
                 <span className="legend-item">
-                  <span
-                    className="legend-dot"
-                    style={{ background: "var(--emerald)", borderRadius: 2 }}
-                  />{" "}
-                  WC (3u)
+                  <span className="shape-badge wc" aria-hidden="true">
+                    W
+                  </span>
+                  Wheelchair (3u)
                 </span>
               </div>
 
@@ -797,7 +885,12 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                       >
                         <div className="family-top">
                           <span className="family-name">
-                            <span className={`side-dot ${g.side}`} />
+                            <span
+                              className={`shape-badge ${g.side}`}
+                              title={g.side === "bride" ? "Bride side" : "Groom side"}
+                            >
+                              <span>{g.side === "bride" ? "B" : "G"}</span>
+                            </span>
                             {g.label}
                           </span>
                           <span style={{ fontFamily: "var(--font-mono)", fontSize: "0.72rem" }}>
@@ -806,11 +899,13 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                         </div>
                         <div className="tag-row">
                           <span className="chip">{g.group_id}</span>
-                          <span className={`chip ${g.side}`}>{g.side}</span>
+                          <span className={`chip ${g.side}`}>
+                            {g.side === "bride" ? "B · bride" : "G · groom"}
+                          </span>
                           <span className="chip">{g.tier}</span>
                           {g.has_elder && <span className="chip">elder</span>}
                           {g.wheelchair_count > 0 && (
-                            <span className="chip">WC ×{g.wheelchair_count}</span>
+                            <span className="chip wc">W · WC ×{g.wheelchair_count}</span>
                           )}
                           {isNew && <span className="chip new">LATE RSVP</span>}
                           {isMoved && <span className="chip moved">MOVED</span>}
@@ -847,12 +942,12 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                           if (rc.otherTable !== "Unassigned") onSelectTable(rc.otherTable);
                         }}
                       >
-                        <div style={{ fontSize: "0.77rem", fontWeight: 600 }}>
+                        <div style={{ fontSize: "0.78rem", fontWeight: 600 }}>
                           {rc.localLabel} ≠ {rc.otherLabel}
                         </div>
                         <div
                           style={{
-                            fontSize: "0.71rem",
+                            fontSize: "0.72rem",
                             color: "var(--ink-muted)",
                             marginTop: 2,
                           }}
@@ -895,10 +990,10 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                   [
                     ["all", "All"],
                     ["elder", "Elders"],
-                    ["wc", "Wheelchair"],
+                    ["wc", "Wheelchair (W)"],
                     ["rival", "Rivals"],
-                    ["bride", "Bride"],
-                    ["groom", "Groom"],
+                    ["bride", "Bride (B)"],
+                    ["groom", "Groom (G)"],
                   ] as [GuestFilter, string][]
                 ).map(([key, label]) => (
                   <button
@@ -939,7 +1034,12 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                           className="family-name"
                           style={{ fontSize: "0.79rem", fontWeight: 600 }}
                         >
-                          <span className={`side-dot ${g.side}`} />
+                          <span
+                            className={`shape-badge ${g.side}`}
+                            title={g.side === "bride" ? "Bride side" : "Groom side"}
+                          >
+                            <span>{g.side === "bride" ? "B" : "G"}</span>
+                          </span>
                           <span
                             style={{
                               overflow: "hidden",
@@ -949,16 +1049,21 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                           >
                             {g.label}
                           </span>
+                          {g.wheelchair_count > 0 && (
+                            <span className="shape-badge wc" title="Wheelchair guest">
+                              W
+                            </span>
+                          )}
                         </div>
                         <div
                           style={{
-                            fontSize: "0.69rem",
+                            fontSize: "0.71rem",
                             color: "var(--ink-muted)",
-                            marginTop: 2,
+                            marginTop: 3,
                           }}
                         >
                           {g.group_id} · {g.size}p · {g.tier}
-                          {g.wheelchair_count > 0 ? " · WC" : ""}
+                          {g.wheelchair_count > 0 ? ` · WC ×${g.wheelchair_count}` : ""}
                           {rivalGroupIds.has(g.group_id) ? " · Rival" : ""}
                         </div>
                       </div>

@@ -193,6 +193,12 @@ const SAMPLE_CSV_CONTENT = [
   "Kabir & Ex-Roommates,groom,5,no,0,friend,Arjun & College Friends,",
 ].join("\n");
 
+function clampInt(raw: string, min: number, max: number, fallback: number): number {
+  const parsed = parseInt(raw, 10);
+  if (Number.isNaN(parsed)) return fallback;
+  return Math.max(min, Math.min(max, parsed));
+}
+
 function splitCsvLine(line: string): string[] {
   const out: string[] = [];
   let cur = "";
@@ -294,14 +300,19 @@ export const EventSetupModal: React.FC<EventSetupModalProps> = ({
   const [mode, setMode] = useState<"configure" | "custom">("configure");
   const [autoSolve, setAutoSolve] = useState(true);
 
-  // Configure Hall state
+  // Configure Hall state (string-backed inputs allow free backspace & typing on mobile + desktop)
   const [activePreset, setActivePreset] = useState<string>("hero400");
-  const [targetGuests, setTargetGuests] = useState<number>(400);
+  const [targetGuestsInput, setTargetGuestsInput] = useState<string>("400");
   const [seatsPerTable, setSeatsPerTable] = useState<number>(10);
   const [draughtRows, setDraughtRows] = useState<number>(2);
-  const [rivalPairs, setRivalPairs] = useState<number>(6);
-  const [wheelchairUsers, setWheelchairUsers] = useState<number>(12);
+  const [rivalPairsInput, setRivalPairsInput] = useState<string>("6");
+  const [wheelchairUsersInput, setWheelchairUsersInput] = useState<string>("12");
   const [elderPct, setElderPct] = useState<number>(35);
+
+  // Clamped numeric values used for live layout estimates & submission
+  const targetGuests = clampInt(targetGuestsInput, 40, 600, 400);
+  const rivalPairs = clampInt(rivalPairsInput, 0, 12, 6);
+  const wheelchairUsers = clampInt(wheelchairUsersInput, 0, 24, 12);
 
   // Custom / CSV state
   const [families, setFamilies] = useState<CustomFamilyRow[]>(STARTER_CUSTOM_FAMILIES);
@@ -313,7 +324,7 @@ export const EventSetupModal: React.FC<EventSetupModalProps> = ({
   // New manual row inputs
   const [newLabel, setNewLabel] = useState("");
   const [newSide, setNewSide] = useState<"bride" | "groom">("bride");
-  const [newSize, setNewSize] = useState<number>(4);
+  const [newSizeInput, setNewSizeInput] = useState<string>("4");
   const [newElder, setNewElder] = useState<boolean>(false);
   const [newWc, setNewWc] = useState<number>(0);
   const [newRival, setNewRival] = useState("");
@@ -329,11 +340,11 @@ export const EventSetupModal: React.FC<EventSetupModalProps> = ({
 
   const applyPreset = (p: HallPreset) => {
     setActivePreset(p.id);
-    setTargetGuests(p.target_guests);
+    setTargetGuestsInput(String(p.target_guests));
     setSeatsPerTable(p.seats_per_table);
     setDraughtRows(p.draught_rows);
-    setRivalPairs(p.rival_pairs);
-    setWheelchairUsers(p.wheelchair_users);
+    setRivalPairsInput(String(p.rival_pairs));
+    setWheelchairUsersInput(String(p.wheelchair_users));
     setElderPct(Math.round(p.elder_ratio * 100));
   };
 
@@ -395,12 +406,13 @@ export const EventSetupModal: React.FC<EventSetupModalProps> = ({
     e.preventDefault();
     const trimmed = newLabel.trim();
     if (!trimmed) return;
+    const size = clampInt(newSizeInput, 1, 10, 4);
     setFamilies((prev) => [
       ...prev,
       {
         label: trimmed,
         side: newSide,
-        size: newSize,
+        size,
         has_elder: newElder,
         wheelchair_count: newWc,
         tier: newElder ? "elder" : "adult",
@@ -408,12 +420,17 @@ export const EventSetupModal: React.FC<EventSetupModalProps> = ({
       },
     ]);
     setNewLabel("");
+    setNewSizeInput("4");
     setNewRival("");
     setNewWc(0);
     setCsvError(null);
   };
 
   const handleLaunchConfigure = () => {
+    setTargetGuestsInput(String(targetGuests));
+    setRivalPairsInput(String(rivalPairs));
+    setWheelchairUsersInput(String(wheelchairUsers));
+
     const isExactHero =
       targetGuests === 400 &&
       seatsPerTable === 10 &&
@@ -620,15 +637,16 @@ export const EventSetupModal: React.FC<EventSetupModalProps> = ({
                     <label className="field">
                       Total Guests (40 – 600)
                       <input
-                        type="number"
-                        min={40}
-                        max={600}
-                        step={10}
-                        value={targetGuests}
+                        type="text"
+                        inputMode="numeric"
+                        pattern="[0-9]*"
+                        placeholder="40–600"
+                        value={targetGuestsInput}
                         onChange={(e) => {
                           setActivePreset("custom");
-                          setTargetGuests(Math.max(40, Math.min(600, Number(e.target.value) || 40)));
+                          setTargetGuestsInput(e.target.value.replace(/\D/g, "").slice(0, 3));
                         }}
+                        onBlur={() => setTargetGuestsInput(String(targetGuests))}
                       />
                     </label>
 
@@ -667,28 +685,32 @@ export const EventSetupModal: React.FC<EventSetupModalProps> = ({
                     <label className="field">
                       Rival Conflict Pairs (0 – 12)
                       <input
-                        type="number"
-                        min={0}
-                        max={12}
-                        value={rivalPairs}
+                        type="text"
+                        inputMode="numeric"
+                        pattern="[0-9]*"
+                        placeholder="0–12"
+                        value={rivalPairsInput}
                         onChange={(e) => {
                           setActivePreset("custom");
-                          setRivalPairs(Math.max(0, Math.min(12, Number(e.target.value) || 0)));
+                          setRivalPairsInput(e.target.value.replace(/\D/g, "").slice(0, 2));
                         }}
+                        onBlur={() => setRivalPairsInput(String(rivalPairs))}
                       />
                     </label>
 
                     <label className="field">
                       Wheelchair Guests (0 – 24)
                       <input
-                        type="number"
-                        min={0}
-                        max={24}
-                        value={wheelchairUsers}
+                        type="text"
+                        inputMode="numeric"
+                        pattern="[0-9]*"
+                        placeholder="0–24"
+                        value={wheelchairUsersInput}
                         onChange={(e) => {
                           setActivePreset("custom");
-                          setWheelchairUsers(Math.max(0, Math.min(24, Number(e.target.value) || 0)));
+                          setWheelchairUsersInput(e.target.value.replace(/\D/g, "").slice(0, 2));
                         }}
+                        onBlur={() => setWheelchairUsersInput(String(wheelchairUsers))}
                       />
                     </label>
 
@@ -866,11 +888,17 @@ export const EventSetupModal: React.FC<EventSetupModalProps> = ({
                         <option value="groom">Groom</option>
                       </select>
                       <input
-                        type="number"
-                        min={1}
-                        max={10}
-                        value={newSize}
-                        onChange={(e) => setNewSize(Math.max(1, Math.min(10, Number(e.target.value) || 1)))}
+                        type="text"
+                        inputMode="numeric"
+                        pattern="[0-9]*"
+                        placeholder="1–10"
+                        value={newSizeInput}
+                        onChange={(e) =>
+                          setNewSizeInput(e.target.value.replace(/\D/g, "").slice(0, 2))
+                        }
+                        onBlur={() =>
+                          setNewSizeInput(String(clampInt(newSizeInput, 1, 10, 4)))
+                        }
                         title="Party size"
                         style={{
                           padding: "7px 8px",

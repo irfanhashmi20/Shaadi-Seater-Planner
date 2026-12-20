@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  Compass,
   Download,
   Loader2,
   Play,
@@ -385,7 +384,24 @@ export default function App() {
       <header className="topbar">
         <div className="brand">
           <div className="brand-mark" aria-hidden="true">
-            <Compass size={16} />
+            <svg
+              width="19"
+              height="19"
+              viewBox="0 0 24 24"
+              fill="none"
+              xmlns="http://www.w3.org/2000/svg"
+            >
+              {/* Round banquet table */}
+              <circle cx="12" cy="12" r="4.4" stroke="currentColor" strokeWidth="1.8" />
+              <circle cx="12" cy="12" r="1.4" fill="#fcd34d" />
+              {/* 6 radial seats around the table */}
+              <circle cx="12" cy="3.2" r="1.65" fill="currentColor" />
+              <circle cx="19.6" cy="7.6" r="1.65" fill="currentColor" />
+              <circle cx="19.6" cy="16.4" r="1.65" fill="currentColor" />
+              <circle cx="12" cy="20.8" r="1.65" fill="currentColor" />
+              <circle cx="4.4" cy="16.4" r="1.65" fill="currentColor" />
+              <circle cx="4.4" cy="7.6" r="1.65" fill="currentColor" />
+            </svg>
           </div>
           <h1 className="brand-name">Shaadi Seating Solver</h1>
           <span className="status-dot-pill">
